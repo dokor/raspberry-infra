@@ -1,0 +1,59 @@
+name: Coolify
+
+on:
+  pull_request:
+    paths:
+      - 'infra/coolify/**'
+      - '.github/workflows/coolify.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Prepare Coolify and verify Compose bindings
+        run: |
+          for script in infra/coolify/*.sh; do
+            bash -n "$script"
+          done
+          sudo bash infra/coolify/prepare.sh 127.0.0.1
+          before=$(sha256sum /data/coolify/source/.env)
+          sudo bash infra/coolify/prepare.sh 127.0.0.1
+          test "$before" = "$(sha256sum /data/coolify/source/.env)"
+          docker compose --env-file /data/coolify/source/.env -f infra/coolify/docker-compose.yml config --format json |
+            jq -e '
+              (.services.coolify.ports | length == 3 and all(.[]; .host_ip == "127.0.0.1")) and
+              (.services.postgres.ports // [] | length == 0) and
+              (.services.redis.ports // [] | length == 0)
+            '
+
+      - name: Start the stack and test HTTP
+        run: bash infra/coolify/deploy.sh
+
+  deploy:
+    if: github.repository == 'dokor/raspberry-infra' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: [self-hosted, raspberry]
+    timeout-minutes: 15
+    concurrency:
+      group: deploy-infra-coolify
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Deploy Coolify on the Raspberry
+        run: bash infra/coolify/deploy.sh
