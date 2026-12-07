@@ -6,6 +6,7 @@ version=4.7.10
 data=/data/coolify
 source_dir="$data/source"
 marker="$source_dir/.raspberry-infra-bootstrap"
+override="$source_dir/docker-compose.custom.yml"
 upstream="https://raw.githubusercontent.com/coollabsio/coolify/v$version"
 expected_image="docker.io/coollabsio/coolify:$version"
 docker_local=(docker --host unix:///var/run/docker.sock)
@@ -15,12 +16,44 @@ fail() {
     exit 1
 }
 
-[[ $# -le 1 && ( $# -eq 0 || ${1:-} == --check ) ]] || fail 'Utilisation avec sudo et, pour vérifier les prérequis, avec --check.'
+check_only=false
+if [[ ${1:-} == --check ]]; then
+    check_only=true
+    shift
+fi
+[[ $# -le 1 ]] || fail 'Commande attendue « sudo bash bootstrap.sh [--check] [IPv4-du-Pi] ».'
 [[ $EUID -eq 0 ]] || fail 'Lance ce script avec sudo depuis le Raspberry web.'
 [[ $(uname -m) == aarch64 && $(getconf LONG_BIT) == 64 ]] || fail 'Coolify attend ici un Raspberry Pi avec un OS ARM64.'
 [[ ! -L $data ]] || fail "$data doit être un répertoire local."
 
-printf 'Hôte %s\n' "$(hostname -s)"
+port_override() {
+    cat <<YAML
+name: coolify
+services:
+  coolify:
+    ports: !override
+      - '$1:8000:8080'
+      - '$1:6001:6001'
+      - '$1:6002:6002'
+YAML
+}
+
+saved_ip=
+requested_ip=${1:-}
+if [[ -f $marker && -s $override ]]; then
+    saved_ip=$(sed -nE "s/^[[:space:]]+- '([0-9.]+):8000:8080'$/\1/p" "$override")
+    if [[ -n $requested_ip && $requested_ip != "$saved_ip" ]]; then
+        [[ -n $saved_ip && $(<"$override") == "$(port_override "$saved_ip")" ]] ||
+            fail "Modifie les ports dans $override pour conserver ta configuration personnalisée."
+    fi
+fi
+listen_ip=${requested_ip:-${saved_ip:-127.0.0.1}}
+[[ $listen_ip =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ && $listen_ip != 0.0.0.0 ]] ||
+    fail 'Indique une adresse IPv4 précise du Raspberry.'
+[[ -n $(ip -o -4 address show to "$listen_ip/32") ]] ||
+    fail "L’adresse $listen_ip doit être configurée sur le Raspberry."
+
+printf 'Hôte %s, panneau Coolify http://%s:8000\n' "$(hostname -s)" "$listen_ip"
 free -h
 docker_root=$("${docker_local[@]}" info --format '{{.DockerRootDir}}')
 if [[ -d /data ]]; then
@@ -37,7 +70,7 @@ services:
   coolify:
     image: $expected_image
     ports: !override
-      - '127.0.0.1:8000:8080'
+      - '$listen_ip:8000:8080'
 YAML
 
 if [[ -f $marker ]]; then
@@ -61,7 +94,7 @@ else
     [[ -z $listeners ]] || fail $'Un port Coolify est déjà occupé.\n'"$listeners"
 fi
 
-if [[ ${1:-} == --check ]]; then
+if [[ $check_only == true ]]; then
     printf 'Préflight Coolify terminé.\n'
     exit 0
 fi
@@ -116,17 +149,8 @@ if [[ ! -s $source_dir/.env ]]; then
     mv -T -- "$source_dir/.env.part" "$source_dir/.env"
 fi
 
-override="$source_dir/docker-compose.custom.yml"
-if [[ ! -s $override ]]; then
-    cat > "$override.part" <<'YAML'
-name: coolify
-services:
-  coolify:
-    ports: !override
-      - '127.0.0.1:8000:8080'
-      - '127.0.0.1:6001:6001'
-      - '127.0.0.1:6002:6002'
-YAML
+if [[ ! -s $override || ( -n $requested_ip && $requested_ip != "$saved_ip" ) ]]; then
+    port_override "$listen_ip" > "$override.part"
     chown 9999:root "$override.part"
     mv -T -- "$override.part" "$override"
 fi
@@ -160,6 +184,6 @@ if ! "${docker_local[@]}" network inspect coolify >/dev/null 2>&1; then
 fi
 
 "${compose[@]}" up --detach --wait --wait-timeout 240
-curl --fail --silent --show-error http://127.0.0.1:8000/api/health >/dev/null
+curl --fail --silent --show-error --noproxy '*' "http://$listen_ip:8000/api/health" >/dev/null
 "${compose[@]}" ps
-printf 'Coolify %s répond sur http://127.0.0.1:8000.\n' "$version"
+printf 'Coolify %s répond sur http://%s:8000.\n' "$version" "$listen_ip"

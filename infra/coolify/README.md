@@ -4,20 +4,17 @@ Le bootstrap prépare une instance Coolify à partir des fichiers de la version 
 
 ## Installation
 
-Depuis ton poste, ouvre le tunnel et la session SSH en même temps.
+Sur le Pi, depuis une copie de ce dépôt, renseigne l’adresse IPv4 locale que tu utilises depuis ton poste. Le panneau et les ports temps réel écouteront sur cette adresse.
 
 ```bash
-ssh -o ExitOnForwardFailure=yes -L 8000:127.0.0.1:8000 -L 6001:127.0.0.1:6001 -L 6002:127.0.0.1:6002 dokor@lelouet-web
+pi_ip=192.168.1.42
+sudo bash infra/coolify/bootstrap.sh --check "$pi_ip" &&
+  sudo bash infra/coolify/bootstrap.sh "$pi_ip"
 ```
 
-Sur le Pi, depuis une copie de ce dépôt, vérifie les prérequis puis lance le bootstrap.
+Depuis ton navigateur, ouvre `http://IP_DU_PI:8000` dès que le panneau répond, puis crée le compte administrateur. Dans **Servers → localhost → Proxy**, sélectionne **Custom (None)**. Déclare les routes des applications dans ton Traefik existant.
 
-```bash
-sudo bash infra/coolify/bootstrap.sh --check
-sudo bash infra/coolify/bootstrap.sh
-```
-
-Ouvre [le panneau via le tunnel](http://127.0.0.1:8000) dès qu'il répond et crée le compte administrateur. Dans **Servers → localhost → Proxy**, sélectionne **Custom (None)**. Déclare les routes des applications dans ton Traefik existant.
+Si tu as déjà lancé le bootstrap sur `127.0.0.1`, relance les mêmes commandes avec l’IP locale pour mettre à jour l’adresse d’écoute de Coolify.
 
 Vérifie ensuite que `localhost` est joignable depuis Coolify par SSH. En cas d'échec, vérifie les règles SSH de l'hôte et le port utilisé par le serveur `localhost` dans Coolify.
 
