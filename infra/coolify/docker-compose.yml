@@ -1,0 +1,89 @@
+# Control plane layout from coollabsio/coolify v4.7.10, with Raspberry LAN bindings.
+name: coolify
+
+services:
+  coolify:
+    image: docker.io/coollabsio/coolify:4.7.10
+    container_name: coolify
+    restart: always
+    working_dir: /var/www/html
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    env_file:
+      - /data/coolify/source/.env
+    environment:
+      APP_ENV: production
+      AUTOUPDATE: 'false'
+      PUSHER_BACKEND_PORT: '6001'
+    ports:
+      - "${COOLIFY_BIND_IP:?Définis COOLIFY_BIND_IP}:8000:8080"
+      - "${COOLIFY_BIND_IP:?Définis COOLIFY_BIND_IP}:6001:6001"
+      - "${COOLIFY_BIND_IP:?Définis COOLIFY_BIND_IP}:6002:6002"
+    volumes:
+      - /data/coolify/source/.env:/var/www/html/.env:ro
+      - /data/coolify/ssh:/var/www/html/storage/app/ssh
+      - /data/coolify/applications:/var/www/html/storage/app/applications
+      - /data/coolify/databases:/var/www/html/storage/app/databases
+      - /data/coolify/services:/var/www/html/storage/app/services
+      - /data/coolify/backups:/var/www/html/storage/app/backups
+      - /data/coolify/images:/var/www/html/storage/app/images
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD-SHELL', 'curl -fSs http://127.0.0.1:8080/api/health && curl -fSs http://127.0.0.1:6001/up']
+      interval: 10s
+      retries: 12
+      start_period: 1m
+      timeout: 2s
+    networks:
+      coolify:
+        aliases:
+          - coolify-realtime
+
+  postgres:
+    image: postgres:15-alpine
+    container_name: coolify-db
+    restart: always
+    environment:
+      POSTGRES_USER: ${DB_USERNAME:?Définis DB_USERNAME}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Définis DB_PASSWORD}
+      POSTGRES_DB: ${DB_DATABASE:-coolify}
+    volumes:
+      - coolify-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      retries: 10
+      timeout: 2s
+    networks:
+      - coolify
+
+  redis:
+    image: redis:7-alpine
+    container_name: coolify-redis
+    restart: always
+    command: ['redis-server', '--save', '20', '1', '--loglevel', 'warning', '--requirepass', "${REDIS_PASSWORD:?Définis REDIS_PASSWORD}"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Définis REDIS_PASSWORD}
+    volumes:
+      - coolify-redis:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      retries: 10
+      timeout: 2s
+    networks:
+      - coolify
+
+volumes:
+  coolify-db:
+    name: coolify-db
+  coolify-redis:
+    name: coolify-redis
+
+networks:
+  coolify:
+    external: true
