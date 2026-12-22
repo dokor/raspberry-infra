@@ -1,5 +1,10 @@
 # État ACME persistant et renouvellement TLS
 
+Prometheus peut collecter les compteurs et durées des services Traefik depuis
+le réseau Docker privé `proxy`, sur `http://traefik:8082/metrics`. Le port 8082
+reste absent des ports publiés sur le Raspberry. La validation CI vérifie son
+accessibilité depuis le réseau Docker.
+
 Le checkout GitHub Actions ne doit pas porter le compte ACME, ses clés, ses
 certificats ou le `.env` du proxy. `actions/checkout` peut supprimer les fichiers
 non versionnés ; un montage de fichier peut continuer à désigner l'ancien inode

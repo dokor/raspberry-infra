@@ -16,12 +16,29 @@ jobs:
         with:
           node-version: '24.21.0'
       - run: node --test scripts/proxy-state.test.mjs scripts/check-tls.test.mjs
-      - name: Validate Compose with synthetic external state paths
+      - name: Validate Compose and the private metrics endpoint
         env:
           PROXY_ENV_FILE: /tmp/proxy-validation.env
           TRAEFIK_ACME_FILE: /tmp/proxy-validation-acme.json
           PORTAINER_PORT: '9000'
           TRAEFIK_DASHBOARD_DOMAIN: traefik.example.com
         run: |
-          touch "$PROXY_ENV_FILE" "$TRAEFIK_ACME_FILE"
-          docker compose -f infra/proxy/docker-compose.yml config --quiet
+          install -m 600 /dev/null "$TRAEFIK_ACME_FILE"
+          touch "$PROXY_ENV_FILE"
+          compose() { docker compose -f infra/proxy/docker-compose.yml "$@"; }
+          compose config --quiet
+          docker network create proxy
+          trap 'compose down; docker network rm proxy' EXIT
+          compose up -d --no-deps traefik
+          image=$(docker inspect --format '{{.Image}}' traefik)
+          for attempt in 1 2 3 4 5; do
+            if docker run --rm --network proxy --entrypoint wget "$image" -T 5 -qO- http://traefik:8082/metrics > "$RUNNER_TEMP/traefik-metrics"; then
+              break
+            fi
+            sleep 2
+          done
+          grep -q '^# HELP traefik_' "$RUNNER_TEMP/traefik-metrics"
+          if docker port traefik 8082/tcp; then
+            echo 'The metrics port must stay private.' >&2
+            exit 1
+          fi
